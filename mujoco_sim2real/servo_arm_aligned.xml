@@ -1,0 +1,23 @@
+<mujoco model="hd1910_servo_aligned">
+  <compiler angle="radian"/>
+  <option gravity="0 0 -9.81" timestep="0.002"/>
+
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <geom name="floor" type="plane" size="1 1 0.1" rgba="0.85 0.85 0.85 1"/>
+
+    <body name="base_link" pos="0 0 0.15">
+      <geom name="servo_body" type="box" size="0.02 0.01 0.02" rgba="0.2 0.2 0.2 1"/>
+      <body name="arm_link" pos="0 0.02 0">
+        <joint name="servo_5_joint" type="hinge" axis="0 1 0" range="-3.14 3.14" damping="0.0900"/>
+        <geom name="arm_geom" type="box" pos="0.06 0 0" size="0.06 0.0075 0.005" mass="0.05" rgba="1.0 0.45 0.0 1"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- 系统辨识对齐参数 (测得通信延迟: 188.0 ms) -->
+    <position name="servo_5_motor" joint="servo_5_joint" kp="2.614" kv="0.175"
+              forcelimited="true" forcerange="-0.307 0.307" ctrlrange="-3.14 3.14"/>
+  </actuator>
+</mujoco>
