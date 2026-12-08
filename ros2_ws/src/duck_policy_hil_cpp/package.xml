@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>duck_policy_hil_cpp</name>
+  <version>0.1.0</version>
+  <description>Pure C++ ONNX Runtime Policy Inference and Compliant Safety HIL Node</description>
+  <maintainer email="sanqiu2026@gmail.com">asus</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

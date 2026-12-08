@@ -1,0 +1,29 @@
+servo_model: Feetech_HD1910
+validation_metrics_deg:
+  train_rmse: 1.964
+  blind_test_large_step_rmse: 0.519
+  blind_test_triangle_rmse: 0.796
+nominal_parameters:
+  bus_delay_ms: 45.06
+  max_vel_deg_s: 485.67
+  max_acc_deg_s2: 514.68
+  kp: 9.1594
+  kv: 0.192
+  damping: 0.0298
+  frictionloss: 0.031
+rl_domain_randomization:
+  action_delay_ms:
+  - 35.1
+  - 60.1
+  max_vel_scale:
+  - 0.85
+  - 1.1
+  kp_scale:
+  - 0.8
+  - 1.2
+  damping_scale:
+  - 0.75
+  - 1.3
+  frictionloss_scale:
+  - 0.7
+  - 1.5

@@ -1,55 +1,75 @@
-# HD-1910 具身单关节全栈闭环：ROS2 C++ 驱动、MuJoCo Sim2Real 对齐与 AI 视觉随动
+# End-to-End Sim2Real & Compliant HRC Deployment for Bipedal Robot Actuators
+**面向人机物理协同的关节真机系统辨识、柔顺强化学习与纯 C++17 ONNX 硬件在环部署全栈闭环**
 
-本项目基于 **Feetech HD-1910 串口总线舵机**，在 **Ubuntu 24.04 (WSL2) + ROS2 Jazzy + MuJoCo** 环境下，打通了从底层 C++ 实时硬件驱动、安全兜底保护、URDF/RViz2 虚实同步、MuJoCo 动力学系统辨识，到跨系统 AI 视觉追踪的完整工程闭环。
+本项目针对大减速比（1:320）总线舵机在 Sim2Real 迁移与人机接触中的**通信延迟震颤、刚性顶撞过载、Python 部署实时性不足**三大工程痛点，打通了从 **硬件台架辨识 → 域随机化柔顺 RL 训练 → ONNX 剥离导出 → 纯 C++17 微秒级硬件在环（HIL）导纳控制** 的完整工业落地流水线。
 
-## 核心亮点与实测指标
+---
 
-- **高性能 C++ 底层驱动（手写协议）**：基于 Linux `termios` 手写飞特总线二进制通信协议与 8 字节突发读取（位置/速度/负载/电压/温度），在 WSL2 串口穿透环境下稳定跑通 **50.00 Hz** 闭环控制，周期抖动标准差仅 **0.15 ms**。
-- **人机协同安全兜底机制**：内置软件角度限幅（`90° ~ 270°`）、过温/欠压监控及 **0.4 s 堵转过载（>50%）自动泄力保护**，支持通过 `/reset_safety` 话题在线恢复扭矩。
-- **Sim2Real 动力学系统辨识**：针对 `120° → 240°` 阶跃响应采集真机 50Hz 轨迹，利用 Nelder-Mead 优化器联合辨识 MuJoCo 刚度（`kp=2.61`）、阻尼（`kv=0.17`）、力矩饱和与等效延迟（`188.0 ms`，含底层梯形加减速缓启动），将仿真-真机 RMSE 误差从 **38.62° 降至 1.67°（降幅 95.7%）**。
-- **跨平台 AI 视觉随动闭环**：Windows 端运行 OpenCV 人脸检测并通过 TCP（端口 `15555`）实时回传归一化偏移量，Ubuntu ROS2 桥接节点滤波后驱动真机平滑追踪。
+## 核心量化指标总览
 
-![Sim2Real Step Response Alignment](assets/sim2real_curve.png)
+### 1. 真机多激励系统辨识与跨轨迹盲测（Feetech HD-1910 @ 50Hz / 1Mbps）
+通过 18 秒三阶段复合激励（900 帧满帧无丢包），将**纯总线通信延迟**与**固件梯形加减速饱和**解耦建模；仅使用小阶跃与 Chirp 扫频拟合，在未见轨迹上完成盲测：
 
-## 目录结构
+| 辨识物理参数 / 评测集 | 实测辨识值 / 盲测误差 | 工程意义 |
+| :--- | :--- | :--- |
+| **纯总线通信延迟 (Bus Delay)** | **45.1 ms** | 揭示仿真零延迟假设失效根源，直接指导 RL 延迟队列设计 |
+| **最大转速饱和 / 缓启动加速度** | **485.7 deg/s** / **4974 deg/s²** | 还原固件内部梯形速度规划上限 |
+| **等效刚度 / 静摩擦损耗** | **kp = 9.16** (官方默认 13.37) / **0.031** | 修正开源 MJCF 模型过硬的理想化假设 |
+| **跨轨迹盲测 RMSE（未见大阶跃 / 三角波）** | **0.52°** / **0.80°** | 严格防止参数过拟合，自动导出 `domain_randomization.yaml` |
+
+![System Identification Report](assets/sysid_report.png)
+
+---
+
+### 2. 人机协同柔顺强化学习消融实验（1M Steps, N=30 同种子盲测）
+在 OpenDuck Mini v2（14-DOF）模型中注入实测 `45.1 ms` 延迟队列与动力学随机化，对比传统刚性位置跟踪（Baseline）与**功率缓冲型柔顺策略（Ours）**：
+
+| 评测指标 (30 Episodes 严格同推力/同延迟种子) | Baseline (僵硬跟踪) | Ours (功率缓冲柔顺) | 相对收益 |
+| :--- | :---: | :---: | :--- |
+| **10 秒连续抗推搡存活率 (%)** | 63.3% | **66.7%** | **+3.4%**（兼顾卸力与不倒） |
+| **全程最大冲击力矩 (Nm)** | 2.313 Nm | **1.596 Nm** | **下降 31.0%**（压制在 1.8Nm 物理堵转极限内） |
+| **过载触发率 (>0.9 Nm, %)** | 2.75% | **1.72%** | **下降 37.5%** |
+| **关节均方根发热力矩 (Nm)** | 0.284 Nm | **0.271 Nm** | **下降 4.6%** |
+| **头部目标随动平均误差 (deg)** | 10.00° | **10.39°** | 追踪精度基本无损 |
+
+![Compliance Ablation Report](assets/ablation_report.png)
+
+---
+
+### 3. 纯 C++17 ONNX Runtime 实时推理与真机 HIL 安全指标
+剥离 Conda 与 PyTorch 依赖，构建 `duck_servo_cpp`（底层 1Mbps 串口驱动）+ `duck_policy_hil_cpp`（策略推理与安全导纳监控）双节点架构：
+
+* **模型体积与数值对齐**：`337.3 KB`（IR v8），PyTorch vs ONNX 随机状态最大绝对误差 **`4.77e-07`**（小于 `1e-6`）。
+* **纯 C++17 单帧推理耗时**：**`0.0044 ms`（4.4 微秒）**，仅占 50Hz（20ms）控制周期预算的 **0.022%**。
+* **大减速比力矩导纳柔顺**：设计速度补偿动态负载死区（`3.3% + 0.07·|ω|`），实现手指约 `5%` 轻推负载下 **`±60°` 大行程丝滑顺力退让**与松手阻尼回弹，全程零堵转断电。
+* **四重工业级防炸机保护**：2.0 秒上电平滑缓启动（Soft-Start）、200ms 通信超时看门狗（Watchdog）、`NaN/Inf` 异常拦截、底层连续 0.4s 超 50% 负载硬件自动泄力。
+
+---
+
+## 仓库目录结构
 
 ```text
-.
-├── assets/
-│   └── sim2real_curve.png        # Sim2Real 阶跃对齐曲线对比图
-├── ros2_ws/src/
-│   ├── duck_servo_cpp/           # C++ 50Hz 底层驱动与过载泄力节点 (ament_cmake)
-│   └── duck_servo/               # Python 节点、URDF 3D模型、RViz2 Launch 与视觉桥接节点
-├── mujoco_sim2real/
-│   ├── servo_arm.xml             # 初始 MuJoCo MJCF 模型
-│   ├── servo_arm_aligned.xml     # 系统辨识对齐后的 MJCF 模型
-│   ├── record_real_step.py       # 真机 50Hz 阶跃响应采集脚本
-│   ├── sim2real_align.py         # Nelder-Mead 参数辨识与曲线绘制脚本
-│   └── sim2real_servo.py         # MuJoCo 与真机实时双向联动脚本
-└── vision_client_win/
-    └── face_track.py             # Windows 端摄像头人脸识别 TCP 客户端
+├── assets/                     # 真机辨识对齐曲线与 RL 消融实验对比图
+├── sysid/                      # 多激励自动采数、延迟/梯形加减速解耦辨识与 YAML 导出
+├── rl_compliance/              # 注入真机延迟的 14-DOF 柔顺 RL 环境、训练/消融与 ONNX 导出
+└── ros2_ws/src/
+    ├── duck_servo_cpp/         # 纯 C++ 1Mbps 飞特总线驱动节点 (50Hz 读写 + 堵转自动泄力)
+    └── duck_policy_hil_cpp/    # 纯 C++17 ONNX Runtime 策略推理 + 力矩导纳柔顺与看门狗节点
 ```
 
-## 快速启动
+## 快速复现指南
 
-### 1. 编译并启动 C++ 50Hz 舵机节点
 ```bash
-cd ros2_ws
-colcon build --packages-select duck_servo_cpp duck_servo
+# 1. 真机物理参数辨识与导出
+python sysid/identify_and_export.py
+
+# 2. 柔顺策略消融评测与 ONNX 导出
+python rl_compliance/benchmark_ablation.py
+python rl_compliance/export_onnx.py
+
+# 3. 编译并运行纯 C++17 ONNX 硬件在环节点 (ROS2 Jazzy)
+cd ros2_ws && colcon build
 source install/setup.bash
 ros2 run duck_servo_cpp servo_node_cpp
+ros2 run duck_policy_hil_cpp policy_hil_node
 ```
-
-### 2. 运行 Sim2Real 曲线辨识
-```bash
-cd mujoco_sim2real
-python3 record_real_step.py
-python3 sim2real_align.py
-```
-
-## 工程排障复盘 (Troubleshooting)
-
-1. **WSL2 USB 串口挂载冲突**：宿主机安全软件过滤驱动占用 USB 设备，通过 `usbipd bind --force` 强制穿透解决。
-2. **设备名与舵机 ID 定位**：CH343 芯片映射为 `/dev/ttyACM0`（非默认 `/dev/ttyUSB0`）；通过总线扫描脚本定位舵机实际 ID 为 `5`。
-3. **欠压锁死保护**：仅靠 USB 供电会触发 `Input voltage error!` 导致舵机拒动，接入外部稳压 5V/2A 电源后恢复。
-4. **跨系统通信与依赖兼容**：规避本地 `5005` 端口 HTTP 探测干扰（切换至 `15555`）；降级 `opencv-python<5` 修复旧版级联分类器接口移除问题。
